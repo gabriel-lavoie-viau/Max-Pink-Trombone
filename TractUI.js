@@ -2,9 +2,9 @@ inlets = 1;
 outlets = 3;
 
 setinletassist(0, 'Tract param messages');
-setoutletassist(0, "Tract param messages");
-setoutletassist(1, "Tongue index + diameter when changed");
-setoutletassist(2, "Constriction index + diameter when changed");
+setoutletassist(0, "Tract param messages (to poly~ / voices)");
+setoutletassist(1, "Dial state after a jsui click/drag: <param> <value> (44-scale), use with set");
+setoutletassist(2, "touch 1 on mouse press, touch 0 on release");
 
 mgraphics.init();
 mgraphics.relative_coords = 0;
@@ -72,7 +72,7 @@ function getDiameters() {
 	for (var i=0; i < tractN; i++) {
         var d = 0;
         if (i<7*tractN/44-0.5) d = 0.6;
-        else if (i<12*this.n/44) d = 1.1;
+        else if (i<12*tractN/44) d = 1.1;
         else d = 1.5;
 		targetDiameter[i] = d;
     }
@@ -113,7 +113,7 @@ function getDiameters() {
 	}
 	
 	//inscribe constriction
-	if (cDiameter < -0.85 - 0.8) return;
+	if (cDiameter < -0.85 - 0.8) { mgraphics.redraw(); return; }
 	
 	var dia = cDiameter - 0.3;
 	var ind = cIndex - 1;
@@ -371,13 +371,48 @@ function tLineTo(i, d) {
 	);
 }
 
+// ---------- helpers ----------
+
+// jsui positions are in tract segments (tractN); dials use the 44-segment scale
+function toDial(i) { return i * 44 / tractN; }
+function fromDial(v) { return v / 44 * tractN; }
+
+// one parameter to the voice(s)
+function sendVoices(name, value) {
+	for (var i in voiceTargets) {
+		outlet(0, "target", voiceTargets[i]);
+		outlet(0, name, value);
+	}
+}
+
+// every parameter to the voice(s) (mouse path)
+function sendAllToVoices() {
+	for (var i in voiceTargets) {
+		outlet(0, "target", voiceTargets[i]);
+		outlet(0, "velumTarget", velum);
+		outlet(0, "constrictionIndex", cIndex);
+		outlet(0, "constrictionDiameter", cDiameter);
+		outlet(0, "tongueIndex", tIndex);
+		outlet(0, "tongueDiameter", tDiameter);
+		outlet(0, "lipDiameter", lDiameter);
+	}
+}
+
+// every parameter to the dials (outlet 1), in dial scale, same names as the input messages
+function sendDials() {
+	outlet(1, "tongueIndex", Number(toDial(tIndex).toFixed(2)));
+	outlet(1, "tongueDiameter", Number(tDiameter.toFixed(2)));
+	outlet(1, "constrictionIndex", Number(toDial(cIndex).toFixed(2)));
+	outlet(1, "constrictionDiameter", Number(cDiameter.toFixed(2)));
+	outlet(1, "lipDiameter", Number(lDiameter.toFixed(2)));
+	outlet(1, "velumTarget", Number(velum.toFixed(2)));
+}
+
 //1554 (TractUI.handleTouches())
 function onclick(x,y) {
 	
-	//outlet(0, "noiseIntensity", 1);
-	
-	x2 = x/cnvWidth * widthOrig;
-	y2 = y/cnvHeight * heightOrig;
+	var x2 = x/cnvWidth * widthOrig;
+	var y2 = y/cnvHeight * heightOrig;
 	
 	var tongueLowerIndexBound = bladeStart + 2;
 	var tongueUpperIndexBound = tipStart - 3;
@@ -388,12 +423,11 @@ function onclick(x,y) {
 		index >= tongueLowerIndexBound - 4 && index <= tongueUpperIndexBound + 4 && 
 		dia >= innerTongueControlRadius - 0.5 && dia <= outerTongueControlRadius + 0.5;
 	
+	outlet(2, "touch", 1);
 	ondrag(x,y,1);
 }
 
 function ondrag(x,y,button) {
-		
-	//if (!button) outlet(0, "noiseIntensity", 0);
 		
 	x = x/cnvWidth * widthOrig;
 	y = y/cnvHeight * heightOrig;
@@ -408,8 +442,12 @@ function ondrag(x,y,button) {
 	}
 	
 	handleTouch(index, dia, button);
+	
+	if (button == 0) outlet(2, "touch", 0);
 }
 
+// Mouse only. Same behaviour as the original web version:
+// constriction and velum exist only while the mouse is pressed (release sends 0 / 0 / 0.01).
 function handleTouch(index, dia, button) {
 		
 	cIndex = index;
@@ -429,34 +467,15 @@ function handleTouch(index, dia, button) {
 		var out = fromPoint * 0.5 * (tongueUpperIndexBound-tongueLowerIndexBound);
 		
 		tIndex = Math.max(tongueIndexCentre-out, Math.min(index, tongueIndexCentre+out));
-		
-		outlet(1, [
-			Number(tIndex.toFixed(2)),
-			Number(tDiameter.toFixed(2))
-		]);
 	}
 	
-	getDiameters();
-
 	//1596
 	velum = 0.01;
+	if (index > noseStart && dia < -noseOffset) velum = 0.4;
 	
-	if (index > noseStart && dia < -noseOffset) velum = 0.4;	
-	
-	outlet(2, [
-		Number(index.toFixed(2)),
-		Number(dia.toFixed(2))
-	]);
-	
-	for (var i in voiceTargets) {
-		outlet(0, "target", voiceTargets[i]);
-		outlet(0, "velumTarget", velum);
-		outlet(0, "constrictionIndex", index);
-		outlet(0, "constrictionDiameter", dia);
-		outlet(0, "tongueIndex", tIndex);
-		outlet(0, "tongueDiameter", tDiameter);
-		outlet(0, "lipDiameter", lDiameter);
-	}
+	getDiameters();
+	sendAllToVoices();
+	sendDials();
 }
 
 function getIndex(x,y) {
@@ -473,52 +492,46 @@ function getDiameter(x,y) {
     return (radius-Math.sqrt(xx*xx + yy*yy)) / UIScale;
 }
 
+// ---------- messages / dials: change one parameter, send only that one ----------
+
 function tongueIndex(val) {
-	tIndex = val / 44 * tractN;
-	for (var i in voiceTargets) {
-		outlet(0, "target", voiceTargets[i]);
-		outlet(0, "tongueIndex", tIndex);
-	}
+	tIndex = fromDial(val);
+	sendVoices("tongueIndex", tIndex);
 	getDiameters();
 }
 
 function tongueDiameter(val) {
 	tDiameter = val;
-	for (var i in voiceTargets) {
-		outlet(0, "target", voiceTargets[i]);
-		outlet(0, "tongueDiameter", tDiameter);
-	}
+	sendVoices("tongueDiameter", tDiameter);
 	getDiameters();
 }
 
 function constrictionIndex(val) {
-	cIndex = val/44 * tractN;
-	handleTouch(cIndex, cDiameter, 1);
+	cIndex = fromDial(val);
+	sendVoices("constrictionIndex", cIndex);
+	getDiameters();
 }
 
 function constrictionDiameter(val) {
 	cDiameter = val;
-	handleTouch(cIndex, cDiameter, 1);
+	sendVoices("constrictionDiameter", cDiameter);
+	getDiameters();
 }
 
 function lipDiameter(l) {
 	lDiameter = l;
-	handleTouch(cIndex, cDiameter, 1);
+	sendVoices("lipDiameter", lDiameter);
+	getDiameters();
 }
 
 function velumTarget(v) {
 	velum = v;
-	for (var i in voiceTargets) {
-		outlet(0, "target", voiceTargets[i]);
-		outlet(0, "velumTarget", v);
-	}
+	sendVoices("velumTarget", v);
+	mgraphics.redraw();
 }	
 
 function noiseIntensity(ni) {
-	for (var i in voiceTargets) {
-		outlet(0, "target", voiceTargets[i]);
-		outlet(0, "noiseIntensity", ni);
-	}
+	sendVoices("noiseIntensity", ni);
 }
 
 
@@ -544,10 +557,7 @@ function n(newN) {
 	
 	getDiameters();
 	
-	for (var i in voiceTargets) {
-		outlet(0, "target", voiceTargets[i]);
-		outlet(0, "n", newN);
-  	}
+	sendVoices("n", newN);
 }
 
 function onresize() {
